@@ -9,6 +9,12 @@
 (define-constant err-reward-expired (err u107))
 (define-constant err-invalid-game-type (err u108))
 (define-constant err-contract-paused (err u109))
+(define-constant err-tournament-not-found (err u110))
+(define-constant err-tournament-not-active (err u111))
+(define-constant err-already-joined-tournament (err u112))
+(define-constant err-tournament-full (err u113))
+(define-constant err-tournament-ended (err u114))
+(define-constant err-insufficient-entry-fee (err u115))
 
 (define-fungible-token game-token)
 
@@ -18,6 +24,7 @@
 (define-data-var base-reward-rate uint u10)
 (define-data-var bonus-multiplier uint u2)
 (define-data-var contract-paused bool false)
+(define-data-var total-tournaments uint u0)
 
 (define-map players principal {
     registered: bool,
@@ -50,6 +57,27 @@
     min-score: uint,
     max-reward: uint
 })
+
+(define-map tournaments uint {
+    name: (string-ascii 50),
+    game-type: (string-ascii 20),
+    entry-fee: uint,
+    prize-pool: uint,
+    max-participants: uint,
+    current-participants: uint,
+    start-block: uint,
+    end-block: uint,
+    status: (string-ascii 10),
+    winner: (optional principal)
+})
+
+(define-map tournament-participants {tournament-id: uint, player: principal} {
+    joined-block: uint,
+    best-score: uint,
+    score-submitted: bool
+})
+
+(define-map tournament-rankings uint (list 10 {player: principal, score: uint}))
 
 (define-public (initialize-contract (initial-reward-pool uint))
     (begin
@@ -200,6 +228,115 @@
     )
 )
 
+(define-public (create-tournament (name (string-ascii 50)) (game-type (string-ascii 20)) (entry-fee uint) (max-participants uint) (duration-blocks uint))
+    (let ((tournament-id (+ (var-get total-tournaments) u1))
+          (game-config (unwrap! (map-get? game-types game-type) err-invalid-game-type)))
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (get active game-config) err-invalid-game-type)
+        (asserts! (> max-participants u0) (err u116))
+        (asserts! (> duration-blocks u0) (err u117))
+        
+        (map-set tournaments tournament-id {
+            name: name,
+            game-type: game-type,
+            entry-fee: entry-fee,
+            prize-pool: u0,
+            max-participants: max-participants,
+            current-participants: u0,
+            start-block: stacks-block-height,
+            end-block: (+ stacks-block-height duration-blocks),
+            status: "active",
+            winner: none
+        })
+        
+        (var-set total-tournaments tournament-id)
+        (ok tournament-id)
+    )
+)
+
+(define-public (join-tournament (tournament-id uint))
+    (let ((tournament (unwrap! (map-get? tournaments tournament-id) err-tournament-not-found))
+          (player-data (unwrap! (map-get? players tx-sender) err-not-registered))
+          (participant-key {tournament-id: tournament-id, player: tx-sender}))
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (is-eq (get status tournament) "active") err-tournament-not-active)
+        (asserts! (<= stacks-block-height (get end-block tournament)) err-tournament-ended)
+        (asserts! (< (get current-participants tournament) (get max-participants tournament)) err-tournament-full)
+        (asserts! (is-none (map-get? tournament-participants participant-key)) err-already-joined-tournament)
+        (asserts! (>= (ft-get-balance game-token tx-sender) (get entry-fee tournament)) err-insufficient-entry-fee)
+        
+        (try! (ft-burn? game-token (get entry-fee tournament) tx-sender))
+        (map-set tournament-participants participant-key {
+            joined-block: stacks-block-height,
+            best-score: u0,
+            score-submitted: false
+        })
+        
+        (map-set tournaments tournament-id (merge tournament {
+            current-participants: (+ (get current-participants tournament) u1),
+            prize-pool: (+ (get prize-pool tournament) (get entry-fee tournament))
+        }))
+        
+        (ok true)
+    )
+)
+
+(define-public (submit-tournament-score (tournament-id uint) (score uint))
+    (let ((tournament (unwrap! (map-get? tournaments tournament-id) err-tournament-not-found))
+          (participant-key {tournament-id: tournament-id, player: tx-sender})
+          (participant (unwrap! (map-get? tournament-participants participant-key) err-not-registered))
+          (game-config (unwrap! (map-get? game-types (get game-type tournament)) err-invalid-game-type)))
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (is-eq (get status tournament) "active") err-tournament-not-active)
+        (asserts! (>= stacks-block-height (get start-block tournament)) (err u118))
+        (asserts! (<= stacks-block-height (get end-block tournament)) err-tournament-ended)
+        (asserts! (>= score (get min-score game-config)) err-invalid-score)
+        
+        (map-set tournament-participants participant-key (merge participant {
+            best-score: (if (> score (get best-score participant)) score (get best-score participant)),
+            score-submitted: true
+        }))
+        
+        (try! (submit-game-score (get game-type tournament) score))
+        (ok true)
+    )
+)
+
+(define-public (finalize-tournament (tournament-id uint))
+    (let ((tournament (unwrap! (map-get? tournaments tournament-id) err-tournament-not-found)))
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (is-eq (get status tournament) "active") err-tournament-not-active)
+        (asserts! (> stacks-block-height (get end-block tournament)) (err u119))
+        
+        (let ((winner (get-tournament-winner tournament-id))
+              (prize-amount (/ (* (get prize-pool tournament) u80) u100)))
+            (map-set tournaments tournament-id (merge tournament {
+                status: "completed",
+                winner: winner
+            }))
+            
+            (match winner
+                some-winner (begin
+                    (try! (ft-mint? game-token prize-amount some-winner))
+                    (ok prize-amount)
+                )
+                (ok u0)
+            )
+        )
+    )
+)
+
+(define-private (get-tournament-winner (tournament-id uint))
+    (let ((rankings (default-to (list) (map-get? tournament-rankings tournament-id))))
+        (match (element-at? rankings u0)
+            some-winner (some (get player some-winner))
+            none
+        )
+    )
+)
+
 (define-private (calculate-reward (score uint) (multiplier uint))
     (let ((base-reward (* score (var-get base-reward-rate))))
         (* base-reward multiplier)
@@ -287,6 +424,38 @@
 (define-read-only (can-earn-bonus (player principal))
     (match (map-get? players player)
         some-player (> stacks-block-height (+ (get last-game-block some-player) u10))
+        false
+    )
+)
+
+(define-read-only (get-tournament (tournament-id uint))
+    (map-get? tournaments tournament-id)
+)
+
+(define-read-only (get-tournament-participant (tournament-id uint) (player principal))
+    (map-get? tournament-participants {tournament-id: tournament-id, player: player})
+)
+
+(define-read-only (get-active-tournaments)
+    (let ((tournament-1 (map-get? tournaments u1))
+          (tournament-2 (map-get? tournaments u2))
+          (tournament-3 (map-get? tournaments u3)))
+        (list tournament-1 tournament-2 tournament-3)
+    )
+)
+
+(define-read-only (get-tournament-stats)
+    {
+        total-tournaments: (var-get total-tournaments)
+    }
+)
+
+(define-read-only (is-tournament-active (tournament-id uint))
+    (match (map-get? tournaments tournament-id)
+        some-tournament (and 
+            (is-eq (get status some-tournament) "active")
+            (<= stacks-block-height (get end-block some-tournament))
+        )
         false
     )
 )

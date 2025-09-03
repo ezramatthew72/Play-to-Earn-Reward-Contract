@@ -11,6 +11,7 @@ A **Clarity smart contract** that enables game developers to reward players with
 - **🔒 Secure Claims**: Protected reward claiming with expiration handling
 - **👑 Leaderboards**: Track top performing players
 - **⚡ Batch Operations**: Claim multiple rewards in a single transaction
+- **🏟️ Tournament System**: Competitive tournaments with entry fees and prize pools
 
 ## 🚀 Quick Start
 
@@ -64,6 +65,29 @@ cd Play-to-Earn-Reward-Contract
 (contract-call? .play-to-earn-reward-contract batch-claim-rewards (list u1 u2 u3))
 ```
 
+## 🏟️ Tournament System
+
+### 1️⃣ Create Tournament (Owner Only)
+```clarity
+(contract-call? .play-to-earn-reward-contract create-tournament 
+  "Weekly Championship" "puzzle" u100 u20 u1000)
+```
+
+### 2️⃣ Join Tournament
+```clarity
+(contract-call? .play-to-earn-reward-contract join-tournament u1)
+```
+
+### 3️⃣ Submit Tournament Score
+```clarity
+(contract-call? .play-to-earn-reward-contract submit-tournament-score u1 u250)
+```
+
+### 4️⃣ Finalize Tournament (Owner Only)
+```clarity
+(contract-call? .play-to-earn-reward-contract finalize-tournament u1)
+```
+
 ## 🎲 Game Types
 
 | Game Type | 🎯 Base Multiplier | 📊 Min Score | 💰 Max Reward |
@@ -101,6 +125,8 @@ Reward = Score × Base Rate × Game Multiplier
 - `submit-game-score(game-type, score)` - Record your game performance
 - `claim-reward(game-id)` - Claim tokens for completed games
 - `batch-claim-rewards(game-ids)` - Claim multiple rewards at once
+- `join-tournament(tournament-id)` - Join a competitive tournament
+- `submit-tournament-score(tournament-id, score)` - Submit score for tournament
 
 ### Read-Only Functions
 - `get-player-stats(player)` - View player statistics
@@ -108,6 +134,10 @@ Reward = Score × Base Rate × Game Multiplier
 - `get-player-balance(player)` - Check token balance
 - `get-unclaimed-rewards(player)` - See pending rewards
 - `can-earn-bonus(player)` - Check bonus eligibility
+- `get-tournament(tournament-id)` - View tournament details
+- `get-tournament-participant(tournament-id, player)` - Check tournament participation
+- `get-active-tournaments()` - List active tournaments
+- `is-tournament-active(tournament-id)` - Check if tournament is active
 
 ### Owner Functions
 - `initialize-contract(amount)` - Setup initial reward pool
@@ -115,6 +145,8 @@ Reward = Score × Base Rate × Game Multiplier
 - `add-reward-pool(amount)` - Increase available rewards
 - `update-reward-rate(rate)` - Adjust base reward rate
 - `pause-contract()` / `unpause-contract()` - Emergency controls
+- `create-tournament(name, game-type, entry-fee, max-participants, duration)` - Create competitive tournaments
+- `finalize-tournament(tournament-id)` - Complete tournament and distribute prizes
 
 ## 🔍 Example Usage
 
@@ -133,6 +165,15 @@ Reward = Score × Base Rate × Game Multiplier
 
 ;; Check bonus eligibility  
 (contract-call? .play-to-earn-reward-contract can-earn-bonus tx-sender)
+
+;; View tournament details
+(contract-call? .play-to-earn-reward-contract get-tournament u1)
+
+;; Check if tournament is active
+(contract-call? .play-to-earn-reward-contract is-tournament-active u1)
+
+;; Get active tournaments
+(contract-call? .play-to-earn-reward-contract get-active-tournaments)
 ```
 
 ## 🛡️ Security Features
