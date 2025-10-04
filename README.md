@@ -12,6 +12,7 @@ A **Clarity smart contract** that enables game developers to reward players with
 - **👑 Leaderboards**: Track top performing players
 - **⚡ Batch Operations**: Claim multiple rewards in a single transaction
 - **🏟️ Tournament System**: Competitive tournaments with entry fees and prize pools
+- **🔥 Daily Streak Rewards**: Progressive rewards for consecutive daily logins
 
 ## 🚀 Quick Start
 
@@ -65,6 +66,25 @@ cd Play-to-Earn-Reward-Contract
 (contract-call? .play-to-earn-reward-contract batch-claim-rewards (list u1 u2 u3))
 ```
 
+## 🔥 Daily Streak Rewards
+
+### Claim Your Daily Reward
+```clarity
+(contract-call? .play-to-earn-reward-contract claim-daily-streak-reward)
+```
+
+### Check Your Streak
+```clarity
+;; Get full streak data
+(contract-call? .play-to-earn-reward-contract get-player-streak tx-sender)
+
+;; Get current streak count
+(contract-call? .play-to-earn-reward-contract get-current-streak tx-sender)
+
+;; See your next reward
+(contract-call? .play-to-earn-reward-contract get-next-streak-reward tx-sender)
+```
+
 ## 🏟️ Tournament System
 
 ### 1️⃣ Create Tournament (Owner Only)
@@ -95,6 +115,24 @@ cd Play-to-Earn-Reward-Contract
 | **Puzzle** | 1x | 100 | 1,000 tokens |
 | **Arcade** | 2x | 50 | 2,000 tokens |  
 | **Strategy** | 3x | 200 | 5,000 tokens |
+
+## 🔥 Streak Rewards System
+
+Rewards increase with consecutive daily logins!
+
+| Streak Days | 🎯 Multiplier | 💰 Reward (Base: 50 tokens) |
+|-------------|--------------|---------------------------|
+| **Day 1** | 1x | 50 tokens |
+| **Day 2** | 2x | 100 tokens |
+| **Day 3** | 3x | 150 tokens |
+| **Day 4** | 4x | 200 tokens |
+| **Day 5+** | 5x | 250 tokens (Max) |
+
+### How It Works
+- ✅ Claim once per day (144 blocks = ~1 day)
+- 📈 Streak increases with consecutive daily claims
+- ❌ Miss a day = streak resets to 1
+- 🏆 Track your longest streak ever!
 
 ## 🏅 Player Levels
 
@@ -127,6 +165,7 @@ Reward = Score × Base Rate × Game Multiplier
 - `batch-claim-rewards(game-ids)` - Claim multiple rewards at once
 - `join-tournament(tournament-id)` - Join a competitive tournament
 - `submit-tournament-score(tournament-id, score)` - Submit score for tournament
+- `claim-daily-streak-reward()` - Claim daily login reward and build streaks
 
 ### Read-Only Functions
 - `get-player-stats(player)` - View player statistics
@@ -138,6 +177,11 @@ Reward = Score × Base Rate × Game Multiplier
 - `get-tournament-participant(tournament-id, player)` - Check tournament participation
 - `get-active-tournaments()` - List active tournaments
 - `is-tournament-active(tournament-id)` - Check if tournament is active
+- `get-player-streak(player)` - View complete streak statistics
+- `get-current-streak(player)` - Check current consecutive days
+- `get-longest-streak(player)` - See personal best streak
+- `can-claim-streak-reward(player)` - Check if eligible to claim today
+- `get-next-streak-reward(player)` - Preview next streak reward amount
 
 ### Owner Functions
 - `initialize-contract(amount)` - Setup initial reward pool
@@ -147,6 +191,8 @@ Reward = Score × Base Rate × Game Multiplier
 - `pause-contract()` / `unpause-contract()` - Emergency controls
 - `create-tournament(name, game-type, entry-fee, max-participants, duration)` - Create competitive tournaments
 - `finalize-tournament(tournament-id)` - Complete tournament and distribute prizes
+- `update-streak-base-reward(amount)` - Adjust base daily streak reward
+- `update-max-streak-multiplier(multiplier)` - Set maximum streak multiplier
 
 ## 🔍 Example Usage
 
@@ -174,6 +220,15 @@ Reward = Score × Base Rate × Game Multiplier
 
 ;; Get active tournaments
 (contract-call? .play-to-earn-reward-contract get-active-tournaments)
+
+;; Check current streak
+(contract-call? .play-to-earn-reward-contract get-current-streak tx-sender)
+
+;; Check if can claim today
+(contract-call? .play-to-earn-reward-contract can-claim-streak-reward tx-sender)
+
+;; Preview next reward
+(contract-call? .play-to-earn-reward-contract get-next-streak-reward tx-sender)
 ```
 
 ## 🛡️ Security Features

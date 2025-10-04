@@ -15,6 +15,9 @@
 (define-constant err-tournament-full (err u113))
 (define-constant err-tournament-ended (err u114))
 (define-constant err-insufficient-entry-fee (err u115))
+(define-constant err-already-claimed-today (err u120))
+(define-constant err-streak-broken (err u121))
+(define-constant err-invalid-streak (err u122))
 
 (define-fungible-token game-token)
 
@@ -25,6 +28,9 @@
 (define-data-var bonus-multiplier uint u2)
 (define-data-var contract-paused bool false)
 (define-data-var total-tournaments uint u0)
+(define-data-var streak-base-reward uint u50)
+(define-data-var max-streak-multiplier uint u5)
+(define-data-var blocks-per-day uint u144)
 
 (define-map players principal {
     registered: bool,
@@ -78,6 +84,14 @@
 })
 
 (define-map tournament-rankings uint (list 10 {player: principal, score: uint}))
+
+(define-map daily-streaks principal {
+    current-streak: uint,
+    longest-streak: uint,
+    last-claim-block: uint,
+    total-check-ins: uint,
+    total-streak-rewards: uint
+})
 
 (define-public (initialize-contract (initial-reward-pool uint))
     (begin
@@ -337,6 +351,61 @@
     )
 )
 
+(define-public (claim-daily-streak-reward)
+    (let ((player-data (unwrap! (map-get? players tx-sender) err-not-registered))
+          (streak-data (default-to 
+              {current-streak: u0, longest-streak: u0, last-claim-block: u0, total-check-ins: u0, total-streak-rewards: u0}
+              (map-get? daily-streaks tx-sender)))
+          (blocks-since-last-claim (- stacks-block-height (get last-claim-block streak-data)))
+          (days-since-last-claim (/ blocks-since-last-claim (var-get blocks-per-day)))
+          (is-consecutive (and (> blocks-since-last-claim u0) (<= days-since-last-claim u1)))
+          (is-same-day (<= blocks-since-last-claim (var-get blocks-per-day)))
+          (new-streak (if is-consecutive (+ (get current-streak streak-data) u1) u1))
+          (streak-reward (calculate-streak-reward new-streak)))
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (not is-same-day) err-already-claimed-today)
+        (asserts! (>= (var-get reward-pool) streak-reward) err-insufficient-balance)
+        
+        (try! (ft-mint? game-token streak-reward tx-sender))
+        (map-set daily-streaks tx-sender {
+            current-streak: new-streak,
+            longest-streak: (if (> new-streak (get longest-streak streak-data)) new-streak (get longest-streak streak-data)),
+            last-claim-block: stacks-block-height,
+            total-check-ins: (+ (get total-check-ins streak-data) u1),
+            total-streak-rewards: (+ (get total-streak-rewards streak-data) streak-reward)
+        })
+        
+        (var-set reward-pool (- (var-get reward-pool) streak-reward))
+        (ok {streak: new-streak, reward: streak-reward})
+    )
+)
+
+(define-public (update-streak-base-reward (new-reward uint))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (var-set streak-base-reward new-reward)
+        (ok new-reward)
+    )
+)
+
+(define-public (update-max-streak-multiplier (new-multiplier uint))
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+        (asserts! (> new-multiplier u0) err-invalid-streak)
+        (var-set max-streak-multiplier new-multiplier)
+        (ok new-multiplier)
+    )
+)
+
+(define-private (calculate-streak-reward (streak uint))
+    (let ((base (var-get streak-base-reward))
+          (multiplier (if (> streak (var-get max-streak-multiplier)) 
+                         (var-get max-streak-multiplier) 
+                         streak)))
+        (* base multiplier)
+    )
+)
+
 (define-private (calculate-reward (score uint) (multiplier uint))
     (let ((base-reward (* score (var-get base-reward-rate))))
         (* base-reward multiplier)
@@ -458,4 +527,46 @@
         )
         false
     )
+)
+
+(define-read-only (get-player-streak (player principal))
+    (map-get? daily-streaks player)
+)
+
+(define-read-only (get-current-streak (player principal))
+    (default-to u0 (get current-streak (map-get? daily-streaks player)))
+)
+
+(define-read-only (get-longest-streak (player principal))
+    (default-to u0 (get longest-streak (map-get? daily-streaks player)))
+)
+
+(define-read-only (can-claim-streak-reward (player principal))
+    (let ((streak-data (map-get? daily-streaks player)))
+        (match streak-data
+            some-streak (let ((blocks-since-claim (- stacks-block-height (get last-claim-block some-streak))))
+                (> blocks-since-claim (var-get blocks-per-day)))
+            true
+        )
+    )
+)
+
+(define-read-only (get-next-streak-reward (player principal))
+    (let ((streak-data (default-to 
+              {current-streak: u0, longest-streak: u0, last-claim-block: u0, total-check-ins: u0, total-streak-rewards: u0}
+              (map-get? daily-streaks player)))
+          (blocks-since-last-claim (- stacks-block-height (get last-claim-block streak-data)))
+          (days-since-last-claim (/ blocks-since-last-claim (var-get blocks-per-day)))
+          (is-consecutive (and (> blocks-since-last-claim u0) (<= days-since-last-claim u1)))
+          (next-streak (if is-consecutive (+ (get current-streak streak-data) u1) u1)))
+        (calculate-streak-reward next-streak)
+    )
+)
+
+(define-read-only (get-streak-stats)
+    {
+        base-reward: (var-get streak-base-reward),
+        max-multiplier: (var-get max-streak-multiplier),
+        blocks-per-day: (var-get blocks-per-day)
+    }
 )
