@@ -18,8 +18,10 @@
 (define-constant err-already-claimed-today (err u120))
 (define-constant err-streak-broken (err u121))
 (define-constant err-invalid-streak (err u122))
+(define-constant err-no-new-achievement (err u123))
 
 (define-fungible-token game-token)
+(define-non-fungible-token achievement uint)
 
 (define-data-var total-players uint u0)
 (define-data-var total-games-played uint u0)
@@ -31,6 +33,7 @@
 (define-data-var streak-base-reward uint u50)
 (define-data-var max-streak-multiplier uint u5)
 (define-data-var blocks-per-day uint u144)
+(define-data-var achievement-counter uint u0)
 
 (define-map players principal {
     registered: bool,
@@ -91,6 +94,11 @@
     last-claim-block: uint,
     total-check-ins: uint,
     total-streak-rewards: uint
+})
+
+(define-map player-achievements principal {
+    tier: uint,
+    last-token-id: (optional uint)
 })
 
 (define-public (initialize-contract (initial-reward-pool uint))
@@ -569,4 +577,29 @@
         max-multiplier: (var-get max-streak-multiplier),
         blocks-per-day: (var-get blocks-per-day)
     }
+)
+
+(define-public (claim-achievement)
+    (let ((player-data (unwrap! (map-get? players tx-sender) err-not-registered))
+          (current (default-to {tier: u0, last-token-id: none} (map-get? player-achievements tx-sender)))
+          (new-tier (calculate-achievement-tier (get total-score player-data)))
+          (next-id (+ (var-get achievement-counter) u1)))
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (> new-tier (get tier current)) err-no-new-achievement)
+        (try! (nft-mint? achievement next-id tx-sender))
+        (map-set player-achievements tx-sender {tier: new-tier, last-token-id: (some next-id)})
+        (var-set achievement-counter next-id)
+        (ok {tier: new-tier, token-id: next-id})
+    )
+)
+
+(define-read-only (get-player-achievement (player principal))
+    (default-to {tier: u0, last-token-id: none} (map-get? player-achievements player))
+)
+
+(define-private (calculate-achievement-tier (total-score uint))
+    (if (<= total-score u1000) u1
+    (if (<= total-score u5000) u2
+    (if (<= total-score u15000) u3
+    u3)))
 )
