@@ -603,3 +603,50 @@
     (if (<= total-score u15000) u3
     u3)))
 )
+
+(define-constant err-not-authorized (err u124))
+
+(define-map claim-delegates principal principal)
+
+(define-read-only (get-claim-delegate (player principal))
+    (map-get? claim-delegates player)
+)
+
+(define-public (set-claim-delegate (delegate principal))
+    (let ((player-data (unwrap! (map-get? players tx-sender) err-not-registered)))
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (map-set claim-delegates tx-sender delegate)
+        (ok true)
+    )
+)
+
+(define-public (clear-claim-delegate)
+    (begin
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (map-delete claim-delegates tx-sender)
+        (ok true)
+    )
+)
+
+(define-public (claim-reward-delegated (game-id uint))
+    (let (
+        (game-data (unwrap! (map-get? game-sessions game-id) err-game-not-found))
+        (owner (get player game-data))
+        (owner-data (unwrap! (map-get? players owner) err-not-registered))
+        (delegate (map-get? claim-delegates owner))
+        (is-authorized (or (is-eq tx-sender owner) (match delegate some-d (is-eq tx-sender some-d) false)))
+    )
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! is-authorized err-not-authorized)
+        (asserts! (not (get claimed game-data)) err-already-claimed)
+        (asserts! (<= (get timestamp game-data) (+ stacks-block-height u1000)) err-reward-expired)
+        (asserts! (>= (var-get reward-pool) (get reward-amount game-data)) err-insufficient-balance)
+        (try! (ft-mint? game-token (get reward-amount game-data) owner))
+        (map-set game-sessions game-id (merge game-data { claimed: true }))
+        (map-set players owner (merge owner-data {
+            total-rewards: (+ (get total-rewards owner-data) (get reward-amount game-data))
+        }))
+        (var-set reward-pool (- (var-get reward-pool) (get reward-amount game-data)))
+        (ok (get reward-amount game-data))
+    )
+)
