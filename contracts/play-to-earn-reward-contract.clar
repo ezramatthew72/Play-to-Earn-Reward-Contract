@@ -650,3 +650,100 @@
         (ok (get reward-amount game-data))
     )
 )
+
+(define-constant err-invalid-stake (err u200))
+(define-constant err-no-stake (err u201))
+
+(define-data-var staking-rate uint u10) 
+(define-data-var total-staked uint u0)
+
+(define-map stakes principal {
+    amount: uint,
+    last-block: uint
+})
+
+(define-public (stake-tokens (amount uint))
+    (let ((current-stake (default-to {amount: u0, last-block: stacks-block-height} (map-get? stakes tx-sender)))
+          (pending-reward (calculate-staking-reward tx-sender)))
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (> amount u0) err-invalid-stake)
+        
+        (if (> pending-reward u0)
+            (try! (ft-mint? game-token pending-reward tx-sender))
+            true
+        )
+        
+        (try! (ft-transfer? game-token amount tx-sender (as-contract tx-sender)))
+        
+        (map-set stakes tx-sender {
+            amount: (+ (get amount current-stake) amount),
+            last-block: stacks-block-height
+        })
+        
+        (var-set total-staked (+ (var-get total-staked) amount))
+        (ok true)
+    )
+)
+
+(define-public (unstake-tokens (amount uint))
+    (let ((current-stake (unwrap! (map-get? stakes tx-sender) err-no-stake))
+          (pending-reward (calculate-staking-reward tx-sender))
+          (original-sender tx-sender))
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (<= amount (get amount current-stake)) err-insufficient-balance)
+        
+        (if (> pending-reward u0)
+            (try! (ft-mint? game-token pending-reward tx-sender))
+            true
+        )
+        
+        (try! (as-contract (ft-transfer? game-token amount tx-sender original-sender)))
+        
+        (map-set stakes tx-sender {
+            amount: (- (get amount current-stake) amount),
+            last-block: stacks-block-height
+        })
+        
+        (var-set total-staked (- (var-get total-staked) amount))
+        (ok true)
+    )
+)
+
+(define-public (claim-staking-rewards)
+    (let ((pending-reward (calculate-staking-reward tx-sender))
+          (current-stake (unwrap! (map-get? stakes tx-sender) err-no-stake)))
+        (asserts! (not (var-get contract-paused)) err-contract-paused)
+        (asserts! (> pending-reward u0) err-insufficient-balance)
+        
+        (try! (ft-mint? game-token pending-reward tx-sender))
+        
+        (map-set stakes tx-sender {
+            amount: (get amount current-stake),
+            last-block: stacks-block-height
+        })
+        
+        (ok pending-reward)
+    )
+)
+
+(define-read-only (get-staked-balance (player principal))
+    (default-to u0 (get amount (map-get? stakes player)))
+)
+
+(define-read-only (get-pending-rewards (player principal))
+    (calculate-staking-reward player)
+)
+
+(define-private (calculate-staking-reward (player principal))
+    (let ((stake-info (map-get? stakes player)))
+        (match stake-info
+            info (let (
+                (blocks-passed (- stacks-block-height (get last-block info)))
+                (reward (* (* (get amount info) blocks-passed) (var-get staking-rate)))
+            )
+                (/ reward u10000)
+            )
+            u0
+        )
+    )
+)
